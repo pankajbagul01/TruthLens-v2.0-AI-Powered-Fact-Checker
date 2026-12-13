@@ -366,12 +366,42 @@ class PersistentArray:
 
 
 # ============================================
-# GROQ AI INTEGRATION
+# AI INTEGRATION
 # ============================================
 
-def call_groq(prompt: str, api_key: str) -> str:
+def call_ai(prompt: str, api_key: str, provider: str) -> str:
+    if provider == "gemini":
+        response = requests.post(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            headers={"x-goog-api-key": api_key},
+            json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.1,
+                    "maxOutputTokens": 2000,
+                    "responseMimeType": "application/json"
+                }
+            },
+            timeout=60
+        )
+        if response.status_code != 200:
+            try:
+                details = response.json().get("error", {}).get("message", response.text[:300])
+            except ValueError:
+                details = response.text[:300]
+            raise Exception(f"Gemini API error ({response.status_code}): {details}")
+
+        data = response.json()
+        try:
+            return data["candidates"][0]["content"]["parts"][0]["text"]
+        except (KeyError, IndexError, TypeError):
+            raise Exception("Gemini returned no text. The request may have been blocked or the response was empty.")
+
+    if provider != "groq":
+        raise ValueError(f"Unsupported AI provider: {provider}")
     if not GROQ_AVAILABLE:
-        raise ImportError("groq package not installed. Run: pip install groq")
+        raise ImportError("Groq was selected, but the groq package is not installed.")
+
     client = Groq(api_key=api_key)
     models_to_try = [
         "llama-3.3-70b-versatile",
@@ -414,7 +444,7 @@ def safe_parse_json(text: str) -> dict:
     return json.loads(text)
 
 
-def expand_query_with_groq(claim: str, api_key: str) -> dict:
+def expand_query_with_ai(claim: str, api_key: str, provider: str) -> dict:
     prompt = f"""Analyze this claim and return ONLY a valid JSON object with these exact fields:
 
 {{
@@ -433,13 +463,13 @@ Rules:
 - Do NOT include the year unless it is critical
 - Return ONLY the JSON object, no markdown, no backticks, no explanation"""
 
-    text = call_groq(prompt, api_key)
+    text = call_ai(prompt, api_key, provider)
     return safe_parse_json(text)
 
 
-def analyze_articles_with_groq(claim: str, articles: list, api_key: str) -> dict:
+def analyze_articles_with_ai(claim: str, articles: list, api_key: str, provider: str) -> dict:
     if not articles:
-        raise Exception("No articles were fetched. Check your NewsAPI key and try again.")
+        raise Exception("No articles were fetched. Check the news source connection or try again.")
 
     article_context = []
     for i, a in enumerate(articles[:15]):
@@ -482,7 +512,7 @@ Scoring rules:
 - verdict must be based on the actual articles
 - Return ONLY the JSON object, no markdown, no backticks, no explanation"""
 
-    text = call_groq(prompt, api_key)
+    text = call_ai(prompt, api_key, provider)
     return safe_parse_json(text)
 
 
@@ -491,60 +521,87 @@ Scoring rules:
 # ============================================
 
 def search_news_multi_query(queries: list, api_key: str, page_size: int = 15) -> list:
-    if not api_key:
-        raise Exception("NewsAPI key is missing. Please enter your key in the sidebar.")
-
     all_articles = {}
 
     for query in queries[:3]:
         if not query or not query.strip():
             continue
 
-        encoded_query = requests.utils.quote(query.strip())
-        url = (
-            f"https://newsapi.org/v2/everything"
-            f"?q={encoded_query}"
-            f"&apiKey={api_key}"
-            f"&pageSize={page_size}"
-            f"&language=en"
-            f"&sortBy=relevancy"
-        )
+        before_query_count = len(all_articles)
+        newsapi_failed = False
+        if api_key:
+            encoded_query = requests.utils.quote(query.strip())
+            url = (
+                f"https://newsapi.org/v2/everything"
+                f"?q={encoded_query}"
+                f"&apiKey={api_key}"
+                f"&pageSize={page_size}"
+                f"&language=en"
+                f"&sortBy=relevancy"
+            )
 
-        try:
-            response = requests.get(url, timeout=15)
-        except requests.exceptions.ConnectionError:
-            raise Exception("Network error: Could not connect to NewsAPI. Check your internet connection.")
-        except requests.exceptions.Timeout:
-            raise Exception("NewsAPI request timed out. Try again.")
+            try:
+                response = requests.get(url, timeout=15)
+            except requests.exceptions.ConnectionError:
+                newsapi_failed = True
+            except requests.exceptions.Timeout:
+                newsapi_failed = True
+            else:
+                if response.status_code == 200:
+                    data = response.json()
+                    if data.get('status') == 'error':
+                        newsapi_failed = True
+                    else:
+                        for article in data.get('articles', []):
+                            title = article.get('title', '')
+                            if not title or title == '[Removed]':
+                                continue
+                            title_hash = hashlib.md5(title.encode()).hexdigest()
+                            if title_hash not in all_articles:
+                                all_articles[title_hash] = {
+                                    'title': title,
+                                    'description': article.get('description', ''),
+                                    'source': article.get('source', {}).get('name', 'Unknown'),
+                                    'url': article.get('url', ''),
+                                    'published_at': article.get('publishedAt', datetime.now().isoformat()),
+                                    'category': 'search_result'
+                                }
+                elif response.status_code in (401, 426, 429):
+                    newsapi_failed = True
+                else:
+                    newsapi_failed = True
 
-        if response.status_code == 401:
-            raise Exception("❌ Invalid NewsAPI key (401 Unauthorized). Get your free key at newsapi.org/register")
-        if response.status_code == 426:
-            raise Exception("🔒 NewsAPI plan upgrade required (426). The free developer plan only allows localhost.")
-        if response.status_code == 429:
-            raise Exception("⏳ NewsAPI rate limit reached (429). You have exceeded your daily request limit.")
-        if response.status_code != 200:
-            raise Exception(f"NewsAPI error {response.status_code}: {response.text[:300]}")
-
-        data = response.json()
-
-        if data.get('status') == 'error':
-            raise Exception(f"NewsAPI returned error: {data.get('message', 'Unknown error')}")
-
-        for article in data.get('articles', []):
-            title = article.get('title', '')
-            if not title or title == '[Removed]':
+        if not api_key or newsapi_failed or len(all_articles) == before_query_count:
+            encoded_query = requests.utils.quote(query.strip())
+            gdelt_url = (
+                "https://api.gdeltproject.org/api/v2/doc/doc"
+                f"?query={encoded_query}"
+                "&mode=ArtList"
+                "&format=json"
+                f"&maxrecords={min(page_size, 50)}"
+                "&sort=HybridRel"
+            )
+            try:
+                response = requests.get(gdelt_url, timeout=15)
+                if response.status_code == 200:
+                    data = response.json()
+                    for article in data.get('articles', []):
+                        title = article.get('title', '')
+                        if not title:
+                            continue
+                        title_hash = hashlib.md5(title.encode()).hexdigest()
+                        if title_hash not in all_articles:
+                            domain = article.get('domain', '')
+                            all_articles[title_hash] = {
+                                'title': title,
+                                'description': article.get('seendate', ''),
+                                'source': domain or 'GDELT',
+                                'url': article.get('url', ''),
+                                'published_at': article.get('seendate', datetime.now().isoformat()),
+                                'category': 'search_result'
+                            }
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
                 continue
-            title_hash = hashlib.md5(title.encode()).hexdigest()
-            if title_hash not in all_articles:
-                all_articles[title_hash] = {
-                    'title': title,
-                    'description': article.get('description', ''),
-                    'source': article.get('source', {}).get('name', 'Unknown'),
-                    'url': article.get('url', ''),
-                    'published_at': article.get('publishedAt', datetime.now().isoformat()),
-                    'category': 'search_result'
-                }
 
         time.sleep(0.4)
 
@@ -1572,7 +1629,7 @@ st.markdown("""
     <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
         <span class="intel-badge"><span class="dot"></span>SYSTEM ONLINE</span>
         <span class="intel-badge">TRUTHLENS v2.0</span>
-        <span class="intel-badge">GROQ LLAMA 3.3</span>
+        <span class="intel-badge">GEMINI 2.5 FLASH</span>
     </div>
     <h1 style="font-family:'Space Grotesk',sans-serif; font-size:2.6rem; font-weight:700; color:#d4d4f0; margin:0 0 4px 0; letter-spacing:-0.04em; line-height:1.1;">
         Misinformation
@@ -1580,7 +1637,7 @@ st.markdown("""
         Platform
     </h1>
     <p style="color:#5a5a82; font-size:0.8rem; margin-top:8px; font-family:'Fragment Mono',monospace; letter-spacing:0.04em;">
-        Real-time semantic fact-checking · 40+ data structures · NewsAPI · Completely Free
+        Real-time semantic fact-checking · 40+ data structures · News sources · Completely Free
     </p>
     <div style="position:absolute; top:20px; right:0; width:280px; height:60px; background: radial-gradient(ellipse at right, rgba(91,143,255,0.08) 0%, transparent 70%); pointer-events:none;"></div>
 </div>
@@ -1604,21 +1661,30 @@ tracker = st.session_state.tracker
 
 # ---- LOAD API KEYS FROM ENV / st.secrets ----
 def get_api_keys():
-    # Try st.secrets first (Streamlit Cloud), then .env / environment variables
+    # Prefer Gemini's free tier; retain Groq support for existing deployments.
+    gemini_key = ""
     groq_key = ""
     news_key = ""
     try:
+        gemini_key = st.secrets.get("GEMINI_API_KEY", "")
         groq_key = st.secrets.get("GROQ_API_KEY", "")
         news_key = st.secrets.get("NEWS_API_KEY", "")
     except Exception:
         pass
+    if not gemini_key:
+        gemini_key = os.environ.get("GEMINI_API_KEY", "")
     if not groq_key:
         groq_key = os.environ.get("GROQ_API_KEY", "")
     if not news_key:
         news_key = os.environ.get("NEWS_API_KEY", "")
-    return groq_key, news_key
+    if gemini_key:
+        return "gemini", gemini_key, news_key
+    if groq_key:
+        return "groq", groq_key, news_key
+    return "gemini", "", news_key
 
-groq_api_key, news_api_key = get_api_keys()
+ai_provider, ai_api_key, news_api_key = get_api_keys()
+ai_provider_name = "Gemini" if ai_provider == "gemini" else "Groq"
 
 # ---- SIDEBAR ----
 with st.sidebar:
@@ -1629,11 +1695,10 @@ with st.sidebar:
     </div>
     """, unsafe_allow_html=True)
 
-    if not GROQ_AVAILABLE:
-        st.error("⚠ Groq not installed. Run: `pip install groq` then restart.")
-
-    if not groq_api_key or not news_api_key:
-        st.warning("⚠ API keys not found. Add them to your `.env` file.", icon="🔑")
+    if not ai_api_key:
+        st.warning("⚠ Gemini API key not found. Add GEMINI_API_KEY to `.env` or Streamlit secrets.", icon="🔑")
+    elif ai_provider == "groq" and not GROQ_AVAILABLE:
+        st.error("⚠ Groq is selected but its package is missing. Add GEMINI_API_KEY to use Gemini instead.")
 
     st.markdown("---")
     st.markdown('<div class="sb-section">Index Statistics</div>', unsafe_allow_html=True)
@@ -1692,10 +1757,10 @@ with tab_main:
         <div class="info-panel">
             <div style="font-family:'Fragment Mono',monospace; font-size:0.6rem; color:#5a5a82; letter-spacing:0.18em; text-transform:uppercase; margin-bottom:12px;">How It Works</div>
             <div style="font-size:0.72rem; color:#5a5a82; line-height:2.1; font-family:'Fragment Mono',monospace;">
-                <span style="color:#5b8fff; font-weight:700;">01</span> &nbsp;Groq extracts intent<br>
+                <span style="color:#5b8fff; font-weight:700;">01</span> &nbsp;AI extracts intent<br>
                 <span style="color:#5b8fff; font-weight:700;">02</span> &nbsp;Multi-query news search<br>
                 <span style="color:#5b8fff; font-weight:700;">03</span> &nbsp;40+ structures index data<br>
-                <span style="color:#5b8fff; font-weight:700;">04</span> &nbsp;Groq semantic scoring<br>
+                <span style="color:#5b8fff; font-weight:700;">04</span> &nbsp;AI semantic scoring<br>
                 <span style="color:#5b8fff; font-weight:700;">05</span> &nbsp;Reasoned verdict
             </div>
         </div>
@@ -1706,16 +1771,12 @@ with tab_main:
     # ---- ANALYSIS LOGIC ----
     if analyze_btn and news_query.strip():
 
-        if not GROQ_AVAILABLE:
-            st.error("❌ Please install groq first: `pip install groq` then restart the app.")
+        if not ai_api_key:
+            st.error("⚠️ Gemini API key required. Create a free key at https://aistudio.google.com/apikey")
             st.stop()
 
-        if not groq_api_key:
-            st.error("⚠️ Groq API key required. Get your free key at console.groq.com")
-            st.stop()
-
-        if not news_api_key:
-            st.error("⚠️ NewsAPI key required. Get your free key at newsapi.org/register")
+        if ai_provider == "groq" and not GROQ_AVAILABLE:
+            st.error("❌ Groq is selected but the groq package is not installed. Add GEMINI_API_KEY to use Gemini.")
             st.stop()
 
         st.session_state.tracker = MisinformationTracker()
@@ -1726,9 +1787,9 @@ with tab_main:
         st.session_state.current_claim = news_query
 
         try:
-            with st.status("🧠 **Phase 1:** Groq analyzing claim intent...", expanded=True) as status:
+            with st.status(f"🧠 **Phase 1:** {ai_provider_name} analyzing claim intent...", expanded=True) as status:
                 st.write("Extracting key topics and generating optimized search queries...")
-                query_meta = expand_query_with_groq(news_query, groq_api_key)
+                query_meta = expand_query_with_ai(news_query, ai_api_key, ai_provider)
                 st.session_state.query_meta = query_meta
                 st.write(f"✓ Claim type: **{query_meta.get('claim_type', 'unknown').upper()}**")
                 st.write(f"✓ Primary search query: **\"{query_meta.get('primary_query', '')}\"**")
@@ -1767,9 +1828,9 @@ with tab_main:
                 st.write("✓ Indexed into AVL Tree, B+ Tree, Trie, BK-Tree, Skip List, Union-Find...")
                 status.update(label=f"✅ Phase 2 complete — {len(articles)} articles indexed", state="complete")
 
-            with st.status("🔬 **Phase 3:** Groq performing semantic fact-check...", expanded=True) as status:
+            with st.status(f"🔬 **Phase 3:** {ai_provider_name} performing semantic fact-check...", expanded=True) as status:
                 st.write("Scoring each article's relevance and relationship to claim...")
-                analysis = analyze_articles_with_groq(news_query, tracker.articles, groq_api_key)
+                analysis = analyze_articles_with_ai(news_query, tracker.articles, ai_api_key, ai_provider)
                 st.session_state.analysis_result = analysis
 
                 scored_count = len(analysis.get('article_scores', []))
@@ -1979,7 +2040,7 @@ with tab_main:
             <div style="font-family:'Bebas Neue',sans-serif; font-size:3.5rem; color:rgba(91,143,255,0.12); letter-spacing:0.1em; line-height:1; margin-bottom:16px;">AWAITING INPUT</div>
             <div style="font-family:'Space Grotesk',sans-serif; font-weight:600; font-size:1rem; color:#5a5a82; margin-bottom:10px;">Ready to verify claims</div>
             <div style="font-size:0.78rem; color:#3a3a58; font-family:'Fragment Mono',monospace; line-height:2.1;">
-                Add your free Groq API key + NewsAPI key in the sidebar<br>
+                Add your free Gemini API key in Streamlit secrets or .env<br>
                 Enter any claim in any language<br>
                 Get AI-powered semantic fact-checking with real news data
             </div>
@@ -2002,6 +2063,6 @@ with tab_history:
 st.markdown("---")
 st.markdown("""
 <div style="font-size:0.62rem; color:#1e1e35; font-family:'Fragment Mono',monospace; text-align:center; line-height:2.4; letter-spacing:0.06em;">
-    Groq Llama 3.3 &nbsp;·&nbsp; NewsAPI.org &nbsp;·&nbsp; TruthLens v2.0
+    Gemini 2.5 Flash &nbsp;·&nbsp; News search &nbsp;·&nbsp; TruthLens v2.0
 </div>
 """, unsafe_allow_html=True)
