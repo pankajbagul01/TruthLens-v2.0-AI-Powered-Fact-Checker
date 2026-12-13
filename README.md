@@ -1,11 +1,11 @@
 # TruthLens v2.0 — AI-Powered Fact Checker
 
-> Semantic fact-checking powered by Gemini 2.5 Flash and real-time news search.
+> Semantic fact-checking powered by Gemini 3.5 Flash Lite and real-time news search.
 > Built with custom DSA implementations — no shortcuts, no libraries for the core logic.
 
 ![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square)
 ![Streamlit](https://img.shields.io/badge/Streamlit-1.x-FF4B4B?style=flat-square)
-![Gemini](https://img.shields.io/badge/Gemini-2.5%20Flash-8B5CF6?style=flat-square)
+![Gemini](https://img.shields.io/badge/Gemini-3.5%20Flash%20Lite-8B5CF6?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
 
 ---
@@ -46,7 +46,7 @@ This project uses **11 custom data structures** — no external DSA libraries:
 ## Tech Stack
 
 - **Frontend** — Streamlit with custom CSS (dark theme)
-- **LLM** — Gemini 2.5 Flash (free-tier API); Groq is also supported
+- **LLM** — Gemini 3.5 Flash Lite (free-tier API); Groq is also supported
 - **News Data** — NewsAPI.org
 - **Charts** — Plotly
 - **Language** — Python 3.9+
