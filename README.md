@@ -1,11 +1,11 @@
 # TruthLens v2.0 — AI-Powered Fact Checker
 
-> Semantic fact-checking powered by Groq (Llama 3.3) and real-time news data from NewsAPI.  
+> Semantic fact-checking powered by Gemini 2.5 Flash and real-time news search.
 > Built with custom DSA implementations — no shortcuts, no libraries for the core logic.
 
 ![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square)
 ![Streamlit](https://img.shields.io/badge/Streamlit-1.x-FF4B4B?style=flat-square)
-![Groq](https://img.shields.io/badge/Groq-Llama%203.3-8B5CF6?style=flat-square)
+![Gemini](https://img.shields.io/badge/Gemini-2.5%20Flash-8B5CF6?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
 
 ---
@@ -15,7 +15,7 @@
 Enter any news claim — TruthLens fetches recent articles from across the web, runs semantic similarity analysis, and uses an LLM to determine whether the claim is **supported**, **contradicted**, or **unverified** by real journalism.
 
 ### Key Features
-- 🔍 **Semantic Fact-Checking** — Groq Llama 3.3 analyzes claim vs. real articles
+- 🔍 **Semantic Fact-Checking** — Gemini analyzes claims against retrieved articles
 - 📰 **Live News Data** — pulls fresh articles from NewsAPI across 5 categories
 - 📊 **Credibility Scoring** — per-article relationship tags (confirms / contradicts / partially confirms)
 - 🚩 **Red Flag Detection** — highlights logical inconsistencies and unsupported claims
@@ -46,7 +46,7 @@ This project uses **11 custom data structures** — no external DSA libraries:
 ## Tech Stack
 
 - **Frontend** — Streamlit with custom CSS (dark theme)
-- **LLM** — Groq API (Llama 3.3 70B)
+- **LLM** — Gemini 2.5 Flash (free-tier API); Groq is also supported
 - **News Data** — NewsAPI.org
 - **Charts** — Plotly
 - **Language** — Python 3.9+
@@ -77,8 +77,10 @@ cp .env.example .env
 ```
 
 You'll need:
-- **Groq API key** — free at [console.groq.com](https://console.groq.com)
-- **NewsAPI key** — free at [newsapi.org](https://newsapi.org)
+- **Gemini API key** — get a free-tier key from [Google AI Studio](https://aistudio.google.com/apikey). Set it as `GEMINI_API_KEY` in `.env` or Streamlit secrets.
+- **Optional NewsAPI key** — [newsapi.org](https://newsapi.org). TruthLens falls back to GDELT if NewsAPI is missing or unavailable.
+
+If both `GEMINI_API_KEY` and `GROQ_API_KEY` are configured, Gemini is used. Groq remains supported as a fallback when only `GROQ_API_KEY` is set. Free-tier quotas and availability are controlled by Google.
 
 ### 4. Run the app
 
