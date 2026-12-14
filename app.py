@@ -372,7 +372,7 @@ class PersistentArray:
 def call_ai(prompt: str, api_key: str, provider: str) -> str:
     if provider == "gemini":
         response = requests.post(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
             headers={"x-goog-api-key": api_key},
             json={
                 "contents": [{"parts": [{"text": prompt}]}],
@@ -2063,6 +2063,6 @@ with tab_history:
 st.markdown("---")
 st.markdown("""
 <div style="font-size:0.62rem; color:#1e1e35; font-family:'Fragment Mono',monospace; text-align:center; line-height:2.4; letter-spacing:0.06em;">
-    Gemini 2.5 Flash &nbsp;·&nbsp; News search &nbsp;·&nbsp; TruthLens v2.0
+    Gemini 3.5 Flash Lite &nbsp;·&nbsp; News search &nbsp;·&nbsp; TruthLens v2.0
 </div>
 """, unsafe_allow_html=True)
